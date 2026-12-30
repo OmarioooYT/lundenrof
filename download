@@ -1,0 +1,9 @@
+node_modules/
+.env*
+!.env.example
+.vercel/
+dist/
+.ludendorf/
+pending/
+lab-token
+config.json

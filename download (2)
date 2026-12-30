@@ -1,0 +1,9 @@
+*
+!game/
+!game/**
+!ws/
+!ws/**
+!server.js
+!store.js
+!package.json
+!Dockerfile
