@@ -98,7 +98,7 @@ function action(r,s,a){
  s.pingAt=now+3800;g.call={who:p.id,kind:p.state==='held'?2:a.kind===1?1:0,x:p.x,z:p.z,until:g.t+9};return}
  if(a.type==='move'){
  if(![a.x,a.z,a.yaw,a.pitch??0].every(Number.isFinite))return
- let d=Lab.dist(p,a);s.budget=Math.min(2.16,s.budget+(now-s.moveAt)*.00683);s.moveAt=now
+ let d=Lab.dist(p,a);s.budget=Math.min(2.16,s.budget+(now-s.moveAt)*Lab.SPRINT*1.065/1000);s.moveAt=now
  if(d>s.budget+.08||!Lab.sight(p,a))return
  s.budget=Math.max(0,s.budget-d)
  }
@@ -190,7 +190,7 @@ setInterval(()=>{
   continue
  }
  if(!r.g.end&&r.g.run){
- Lab.tick(r.g,dt)
+ Lab.tick(r.g,dt,r.agent)
  Strain.tick(r)
  if(r.g.end||now-r.lastSave>45000)save(r)
  if(r.g.end){r.endedAt=now;publish(r,true)}
