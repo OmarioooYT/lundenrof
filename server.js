@@ -55,7 +55,7 @@ function publish(r,force=false){
  let now=Date.now()
  if(!force&&(!r.g.run||r.g.end)&&now-r.lastFrame<1000)return
  r.lastFrame=now
- let payload=JSON.stringify({g:r.g,cloud:store.state(),wait:r.publicMatch&&!r.g.run?r.wait:undefined})
+ let payload=JSON.stringify({g:r.g,stamp:now,cloud:store.state(),wait:r.publicMatch&&!r.g.run?r.wait:undefined})
  for(let s of live(r))if(s.ws.readyState===1&&s.ws.bufferedAmount<45000)s.ws.send(payload)}
 function drop(r,s){
  if(s.ws||!r.seats.has(s.id))return
@@ -98,8 +98,13 @@ function action(r,s,a){
  s.pingAt=now+3800;g.call={who:p.id,kind:p.state==='held'?2:a.kind===1?1:0,x:p.x,z:p.z,until:g.t+9};return}
  if(a.type==='move'){
  if(![a.x,a.z,a.yaw,a.pitch??0].every(Number.isFinite))return
- let d=Lab.dist(p,a);s.budget=Math.min(2.16,s.budget+(now-s.moveAt)*Lab.SPRINT*1.065/1000);s.moveAt=now
- if(d>s.budget+.08||!Lab.sight(p,a))return
+ // Echo the processed input number even on a rejected move. The client compares
+ // against that specific prediction instead of its newer, in-flight position.
+ if(Number.isSafeInteger(a.seq)&&a.seq>0)p.moveSeq=a.seq
+ // Allow several delayed updates to arrive together, keeping each individual
+ // segment short and validating the route and sustained speed as before.
+ let d=Lab.dist(p,a);s.budget=Math.min(Lab.SPRINT*.3,s.budget+(now-s.moveAt)*Lab.SPRINT*1.065/1000);s.moveAt=now
+ if(d>=2.2||d>s.budget+.08||!Lab.sight(p,a))return
  s.budget=Math.max(0,s.budget-d)
  }
  if(!['move','use','grab','fault'].includes(a.type))return
