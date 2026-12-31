@@ -1,5 +1,6 @@
 'use strict'
 const http=require('node:http')
+const Strain=require('./game/strain')
 const Lab=require('./game/sim'),store=require('./store'),{WebSocketServer}=require('./ws'),{randomBytes,randomUUID}=require('node:crypto')
 const port=Number(process.env.PORT||8451)
 const origins=new Set((process.env.ALLOWED_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean).map(s=>{
@@ -28,6 +29,12 @@ function create(code,publicMatch){
 function save(r){if(r.publicMatch&&!r.g.run)return
  r.lastSave=Date.now();store.save(r)}
 function live(r){return [...r.seats.values()].filter(s=>s.ws)}
+function launch(r){
+ Lab.act(r.g,r.g.host,{type:'start'})
+ Strain.start(r)
+ for(const s of live(r))Strain.identify(r,s,send)
+ save(r)
+}
 // One open public lobby per server. New arrivals do not extend the countdown.
 function match(r,now){
  if(!r.publicMatch||r.g.run||r.closed)return
@@ -36,8 +43,7 @@ function match(r,now){
  else{
   if(!r.startAt)r.startAt=now+10000
   if((n===8||now>=r.startAt)&&[...r.seats.values()].every(s=>s.ws?.readyState===1)){
-   Lab.act(r.g,r.g.host,{type:'start'})
-   save(r)
+   launch(r)
   }
  }
  r.wait=r.startAt?Math.max(0,Math.ceil((r.startAt-now)/1000)):null
@@ -62,6 +68,7 @@ function drop(r,s){
  if(!r.g.end)save(r)
  match(r,Date.now());publish(r,true)}
 function disconnect(r,s,leave){
+ delete s.lab
  s.ws=null;let p=r.g.players[s.id];p.connected=false;p.running=false;p.ready=false
  s.expires=Date.now()+(r.g.run?45000:12000)
  host(r)
@@ -75,8 +82,18 @@ function action(r,s,a){
  if(!g.run){
  if(r.publicMatch)return
  if(a.type==='ready'&&g.host!==p.id)p.ready=a.ready===true
- if(a.type==='start'&&g.host===p.id&&canStart(r)){Lab.act(g,s.id,a);save(r)}
+ if(a.type==='start'&&g.host===p.id&&canStart(r))launch(r)
  publish(r,true);return}
+ if(p.state==='left'||p.state==='out')return
+ if(a.type==='vote'){
+  if(Strain.vote(r,s,a)){save(r);publish(r,true)}
+  return
+ }
+ if(a.type==='labOpen'||a.type==='labSubmit'){
+  if(Strain.action(r,s,a,send)){save(r);publish(r,true)}
+  return
+ }
+ if(a.type==='use'&&a.i===Lab.EXIT&&p.id===r.agent)return
  if(a.type==='ping'&&now>(s.pingAt||0)&&p.state!=='out'&&g.t>=10){
  s.pingAt=now+3800;g.call={who:p.id,kind:p.state==='held'?2:a.kind===1?1:0,x:p.x,z:p.z,until:g.t+9};return}
  if(a.type==='move'){
@@ -153,6 +170,7 @@ wss.on('connection',(ws,req)=>{
  room=r;seat=s;clearTimeout(timeout);s.expires=0;s.moveAt=Date.now();s.budget=2.16
  r.g.players[s.id].connected=true;host(r)
  send(ws,{id:s.id,code,token:s.token,addresses:[],publicMatch:r.publicMatch})
+ if(r.g.run)Strain.identify(r,s,send)
  if(r.publicMatch)match(r,Date.now())
  else if(!r.g.run)save(r)
  publish(r,true)
@@ -173,6 +191,7 @@ setInterval(()=>{
  }
  if(!r.g.end&&r.g.run){
  Lab.tick(r.g,dt)
+ Strain.tick(r)
  if(r.g.end||now-r.lastSave>45000)save(r)
  if(r.g.end){r.endedAt=now;publish(r,true)}
  }
