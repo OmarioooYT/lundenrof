@@ -20,6 +20,11 @@ server.on('upgrade',(req,socket,head)=>{
 const send=(s,data)=>{if(s?.readyState===1)s.send(JSON.stringify(data))}
 const validToken=t=>typeof t==='string'&&/^[a-f0-9]{64}$/.test(t)
 const rand=n=>randomBytes(n).toString('hex')
+function completeProfile(a){
+ return typeof a.name==='string'&&a.name.length<=12&&/[\p{L}\p{N}]/u.test(a.name)&&
+  !/[\x00-\x1f\x7f<>\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(a.name)&&
+  [a.face,a.hair,a.color].every((v,i)=>Number.isInteger(v)&&v>=0&&v<(i===2?5:4))
+}
 function skin(a){
  let idx=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max?v:0
  return {name:String(a.name||'Subject').replace(/[\x00-\x1f<>\u202a-\u202e]/g,'').trim().slice(0,12)||'Subject',num:String(a.num||'').replace(/\D/g,'').slice(0,3).padStart(3,'0'),face:idx(a.face,3),hair:idx(a.hair,3),color:idx(a.color,4)}}
@@ -114,7 +119,7 @@ function action(r,s,a){
  if(a.type==='fault'&&(!Lab.choices(g).some(q=>Lab.dist(p,q)<3.7)&&!Lab.prisoners(g).some(c=>Lab.inReach(p,c))))return
  let before=g.done,held=Object.values(g.players).filter(q=>q.state==='held').length,old=p.state
  Lab.act(g,p.id,a)
- if(g.done>before)p.tasks++
+ if(g.done>before){p.tasks++;Strain.repaired(r,s.id,a.i,send)}
  if(old!=='out'&&p.state==='out')p.escaped=Math.floor(g.t)
  if(a.type==='use'){
  let freed=held-Object.values(g.players).filter(q=>q.state==='held').length
@@ -143,6 +148,7 @@ wss.on('connection',(ws,req)=>{
  return ws.close()}
  const search=a.type==='search'
  if(!search&&a.type!=='join')return
+ if(!a.resume&&!completeProfile(a))return fail('اكتب اسمك واختار شكل شخصيتك الأول')
  let code=search?'':String(a.code||'').trim().toUpperCase()
  if(search){
   if(a.resume)return fail('طلب بحث غير صالح')
