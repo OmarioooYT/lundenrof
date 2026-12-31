@@ -22,11 +22,26 @@ const rand=n=>randomBytes(n).toString('hex')
 function skin(a){
  let idx=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max?v:0
  return {name:String(a.name||'Subject').replace(/[\x00-\x1f<>\u202a-\u202e]/g,'').trim().slice(0,12)||'Subject',num:String(a.num||'').replace(/\D/g,'').slice(0,3).padStart(3,'0'),face:idx(a.face,3),hair:idx(a.hair,3),color:idx(a.color,4)}}
-function create(code){
- let r={uid:randomUUID(),code,created:new Date().toISOString(),rev:0,g:Lab.game(),seats:new Map(),lastSave:0,lastFrame:0}
+function create(code,publicMatch){
+ let r={uid:randomUUID(),code,publicMatch,startAt:0,created:new Date().toISOString(),rev:0,g:Lab.game(),seats:new Map(),lastSave:0,lastFrame:0}
  rooms.set(code,r);return r}
-function save(r){r.lastSave=Date.now();store.save(r)}
+function save(r){if(r.publicMatch&&!r.g.run)return
+ r.lastSave=Date.now();store.save(r)}
 function live(r){return [...r.seats.values()].filter(s=>s.ws)}
+// One open public lobby per server. New arrivals do not extend the countdown.
+function match(r,now){
+ if(!r.publicMatch||r.g.run||r.closed)return
+ const n=r.seats.size
+ if(n<2)r.startAt=0
+ else{
+  if(!r.startAt)r.startAt=now+10000
+  if((n===8||now>=r.startAt)&&[...r.seats.values()].every(s=>s.ws?.readyState===1)){
+   Lab.act(r.g,r.g.host,{type:'start'})
+   save(r)
+  }
+ }
+ r.wait=r.startAt?Math.max(0,Math.ceil((r.startAt-now)/1000)):null
+}
 function host(r){
  if(!r.seats.get(r.g.host)?.ws)r.g.host=live(r)[0]?.id||''
  if(!r.g.run)for(let p of Object.values(r.g.players))if(p.id===r.g.host)p.ready=true}
@@ -34,7 +49,7 @@ function publish(r,force=false){
  let now=Date.now()
  if(!force&&(!r.g.run||r.g.end)&&now-r.lastFrame<1000)return
  r.lastFrame=now
- let payload=JSON.stringify({g:r.g,cloud:store.state()})
+ let payload=JSON.stringify({g:r.g,cloud:store.state(),wait:r.publicMatch&&!r.g.run?r.wait:undefined})
  for(let s of live(r))if(s.ws.readyState===1&&s.ws.bufferedAmount<45000)s.ws.send(payload)}
 function drop(r,s){
  if(s.ws||!r.seats.has(s.id))return
@@ -44,12 +59,13 @@ function drop(r,s){
  s.expired=true;host(r)
  if(!live(r).length&&![...r.seats.values()].some(a=>!a.expired)){
  r.closed=true;rooms.delete(r.code)}
- if(!r.g.end)save(r);publish(r,true)}
+ if(!r.g.end)save(r)
+ match(r,Date.now());publish(r,true)}
 function disconnect(r,s,leave){
  s.ws=null;let p=r.g.players[s.id];p.connected=false;p.running=false;p.ready=false
  s.expires=Date.now()+(r.g.run?45000:12000)
  host(r)
- if(leave||r.g.end)drop(r,s)
+ if(leave||r.g.end||(r.publicMatch&&!r.g.run))drop(r,s)
  else publish(r,true)}
 function canStart(r){
  return r.seats.size>=2&&live(r).length===r.seats.size&&Object.values(r.g.players).every(p=>p.ready)}
@@ -57,6 +73,7 @@ function action(r,s,a){
  let g=r.g,p=g.players[s.id],now=Date.now()
  if(!p||g.end)return
  if(!g.run){
+ if(r.publicMatch)return
  if(a.type==='ready'&&g.host!==p.id)p.ready=a.ready===true
  if(a.type==='start'&&g.host===p.id&&canStart(r)){Lab.act(g,s.id,a);save(r)}
  publish(r,true);return}
@@ -102,11 +119,25 @@ wss.on('connection',(ws,req)=>{
  ws.asked=true
  try{send(ws,{history:await store.history(key)})}catch{fail('سجل الجولات غير متصل حاليًا')}
  return ws.close()}
- if(a.type!=='join')return
- let code=String(a.code||'').trim().toUpperCase()
- if(!code){if(rooms.size>=32)return fail("السيرفر ممتلئ حاليًا");do{code=rand(3).toUpperCase()}while(rooms.has(code));create(code)}
+ const search=a.type==='search'
+ if(!search&&a.type!=='join')return
+ let code=search?'':String(a.code||'').trim().toUpperCase()
+ if(search){
+  if(a.resume)return fail('طلب بحث غير صالح')
+  for(const room of rooms.values()){
+   if(!room.publicMatch||room.g.end)continue
+   if([...room.seats.values()].some(s=>s.key===key&&!s.expired&&room.g.players[s.id].state!=='out'))
+    return fail('أنت بالفعل في بحث أو جولة عامة على نفس المتصفح')
+   if(!room.g.run&&room.seats.size<8)code=room.code
+  }
+ }
+ if(!code){
+  if(a.resume)return fail('انتهت مهلة الرجوع')
+  if(rooms.size>=32)return fail("السيرفر ممتلئ حاليًا")
+  do{code=rand(3).toUpperCase()}while(rooms.has(code));create(code,search)
+ }
  let r=rooms.get(code)
- if(!r)return fail('رمز غير صحيح أو الغرفة اتقفلت')
+ if(!r||(r.publicMatch&&!search&&(!r.g.run||!a.resume)))return fail('رمز غير صحيح أو الغرفة اتقفلت')
  let s=[...r.seats.values()].find(x=>x.key===key)
  if(s){
  if(!validToken(a.resume)||s.token!==a.resume||s.expired)return fail('اللاعب موجود بالفعل أو انتهت مهلة الرجوع')
@@ -117,12 +148,13 @@ wss.on('connection',(ws,req)=>{
  let id=rand(8),profile=skin(a)
  while(Object.values(r.g.players).some(p=>p.num===profile.num))profile.num=String((+profile.num+1)%1000).padStart(3,'0')
  s={key,id,token:rand(32),ws};r.seats.set(id,s);Lab.join(r.g,id,profile)
- Object.assign(r.g.players[id],{tasks:0,rescues:0,ready:false})
+ Object.assign(r.g.players[id],{tasks:0,rescues:0,ready:search})
  }
  room=r;seat=s;clearTimeout(timeout);s.expires=0;s.moveAt=Date.now();s.budget=2.16
  r.g.players[s.id].connected=true;host(r)
- send(ws,{id:s.id,code,token:s.token,addresses:[]})
- if(!r.g.run)save(r)
+ send(ws,{id:s.id,code,token:s.token,addresses:[],publicMatch:r.publicMatch})
+ if(r.publicMatch)match(r,Date.now())
+ else if(!r.g.run)save(r)
  publish(r,true)
  }catch{fail('تعذّر تنفيذ الطلب')}})
  ws.on('close',()=>{clearTimeout(timeout);if(seat?.ws===ws)disconnect(room,seat,false)})
@@ -133,6 +165,12 @@ setInterval(()=>{
  for(let r of rooms.values()){
  for(let s of r.seats.values())if(!s.ws&&!s.expired&&s.expires<=now)drop(r,s)
  if(r.closed)continue
+ if(r.publicMatch&&!r.g.run){
+  const previous=r.wait
+  match(r,now)
+  if(r.g.run||r.wait!==previous)publish(r,true)
+  continue
+ }
  if(!r.g.end&&r.g.run){
  Lab.tick(r.g,dt)
  if(r.g.end||now-r.lastSave>45000)save(r)
