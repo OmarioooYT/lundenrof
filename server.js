@@ -34,7 +34,21 @@ function create(code,publicMatch){
 function save(r){if(r.publicMatch&&!r.g.run)return
  r.lastSave=Date.now();store.save(r)}
 function live(r){return [...r.seats.values()].filter(s=>s.ws)}
+// One shared difficulty for the whole room. Keep only bounded, in-memory
+// adjustments, never scores or identities in the public match snapshot.
+const ratings=new Map()
+function recordEscape(r,won){
+ if(r.rated)return
+ r.rated=true
+ for(const s of r.seats.values()){
+  const value=Lab.nextPressure(ratings.get(s.key)??0,won)
+  ratings.delete(s.key);ratings.set(s.key,value)
+  if(ratings.size>1024)ratings.delete(ratings.keys().next().value)
+ }
+}
 function launch(r){
+ const team=live(r)
+ r.g.pressure=team.reduce((sum,s)=>sum+(ratings.get(s.key)??0),0)/team.length
  Lab.act(r.g,r.g.host,{type:'start'})
  Strain.start(r)
  for(const s of live(r))Strain.identify(r,s,send)
@@ -120,7 +134,7 @@ function action(r,s,a){
  let before=g.done,held=Object.values(g.players).filter(q=>q.state==='held').length,old=p.state
  Lab.act(g,p.id,a)
  if(g.done>before){p.tasks++;Strain.repaired(r,s.id,a.i,send)}
- if(old!=='out'&&p.state==='out')p.escaped=Math.floor(g.t)
+ if(old!=='out'&&p.state==='out'){p.escaped=Math.floor(g.t);recordEscape(r,true)}
  if(a.type==='use'){
  let freed=held-Object.values(g.players).filter(q=>q.state==='held').length
  if(freed)p.rescues+=freed
@@ -204,7 +218,7 @@ setInterval(()=>{
  Lab.tick(r.g,dt,r.agent)
  Strain.tick(r)
  if(r.g.end||now-r.lastSave>45000)save(r)
- if(r.g.end){r.endedAt=now;publish(r,true)}
+ if(r.g.end){recordEscape(r,Object.values(r.g.players).some(p=>p.state==='out'));r.endedAt=now;publish(r,true)}
  }
  if(r.endedAt&&now-r.endedAt>120000){rooms.delete(r.code);for(let s of live(r))s.ws.close();continue}
  publish(r)}
