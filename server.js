@@ -104,6 +104,10 @@ function action(r,s,a){
  if(a.type==='start'&&g.host===p.id&&canStart(r))launch(r)
  publish(r,true);return}
  if(p.state==='left'||p.state==='out')return
+ if(a.type==='strike'){
+  if(Strain.strike(r,s,a,send)){save(r);publish(r,true)}
+  return
+ }
  if(a.type==='vote'){
   if(Strain.vote(r,s,a)){save(r);publish(r,true)}
   return
